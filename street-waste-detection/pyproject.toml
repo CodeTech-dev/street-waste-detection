@@ -1,0 +1,38 @@
+[project]
+name = "street-waste-detection"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Agbadaola Gideon", email = "131505190+CodeTech-dev@users.noreply.github.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.168.3",
+    "numpy>=2.5.5",
+    "opencv-python-headless>=5.1.0.95",
+    "python-multipart>=0.0.36",
+    "torch>=2.16.0",
+    "torchvision>=0.29.2",
+    "ultralytics>=8.4.246",
+    "uvicorn>=0.58.0",
+]
+
+[project.scripts]
+street-waste-detection = "street_waste_detection:main"
+
+[build-system]
+requires = ["uv_build>=0.13.17,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+override-dependencies = ["opencv-python; sys_platform == 'never'"]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

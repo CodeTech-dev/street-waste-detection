@@ -1,0 +1,33 @@
+{
+  "model": "yolo11s-seg",
+  "task": "instance segmentation",
+  "classes": [
+    "rigid_plastic",
+    "plastic_bags_films",
+    "metal",
+    "glass",
+    "paper_cardboard",
+    "other"
+  ],
+  "imgsz": 1024,
+  "conf_threshold": 0.3,
+  "risk_thresholds_pct": {
+    "low_max": 10,
+    "medium_max": 30,
+    "note": "heuristic, calibrated on TACO close-ups; re-tune on street images"
+  },
+  "training": {
+    "dataset": "TACO (1,500 images, cigarettes dropped, 6 merged classes)",
+    "split": "70/15/15 image-level, seed 42",
+    "epochs": 100,
+    "batch": 8
+  },
+  "results": {
+    "val_mask_mAP50": 0.254,
+    "test_mask_mAP50": 0.259,
+    "test_coverage_IoU": 0.652,
+    "test_coverage_spearman": 0.734
+  },
+  "ultralytics_version": "8.4.237",
+  "exported": "2026-12-14"
+}

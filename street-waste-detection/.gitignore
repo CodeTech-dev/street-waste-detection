@@ -1,0 +1,19 @@
+# environments
+.venv/
+__pycache__/
+*.pyc
+
+# data and training outputs (documented in data/README.md instead)
+data/*
+!data/README.md
+outputs/
+runs/
+eval/
+
+# notebooks
+.ipynb_checkpoints/
+
+# secrets and local files
+.env
+kaggle.json
+.DS_Store

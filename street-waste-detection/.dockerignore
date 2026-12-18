@@ -1,0 +1,14 @@
+.venv/
+.git/
+__pycache__/
+*.pyc
+outputs/
+data/
+runs/
+samples/
+*.ipynb
+.ipynb_checkpoints/
+README.md
+docs/
+Dockerfile
+.dockerignore
