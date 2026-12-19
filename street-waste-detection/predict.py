@@ -1,4 +1,4 @@
-"""Street-waste assessment service: coverage %, risk level and class counts.
+"""Street-waste assessment service: coverage, risk, class counts and detections.
 
 Serve:   uvicorn predict:app --host 0.0.0.0 --port 8000
          (or: python predict.py serve --port 8000)
@@ -8,10 +8,14 @@ One image from the command line:
 Endpoints:
     GET  /health                       model status and settings
     POST /predict?annotated=false      multipart upload, field name "file"
+                                       optional confidence override: conf=0.30
 Interactive docs are at /docs.
 
+The module also exposes assess(), read_upload(), image_to_base64_jpeg(),
+router and lifespan for reuse by another FastAPI application.
+
 Settings (environment variables, all optional):
-    WASTE_WEIGHTS         path to best.pt          (default: models/best.pt next to this file)
+    WASTE_WEIGHTS         path to model weights    (default: model.pt next to this file)
     WASTE_CONF            confidence threshold     (default 0.30)
     WASTE_IMGSZ           inference image size     (default 1024)
     WASTE_LOW_MAX_PCT     Low/Medium boundary, % of image covered   (default 10)
@@ -36,15 +40,15 @@ from typing import Optional
 import cv2
 import numpy as np
 import torch
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, FastAPI, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 from ultralytics import YOLO
 
 log = logging.getLogger("predict")
 
 BASE_DIR = Path(__file__).resolve().parent
-# WEIGHTS = Path(os.environ.get("WASTE_WEIGHTS") or BASE_DIR / "models" / "best.pt")
-WEIGHTS = Path(os.environ.get("WASTE_WEIGHTS") or BASE_DIR / "model.pt")
+WEIGHTS = Path(os.environ.get("WASTE_WEIGHTS") or BASE_DIR / "models" / "model.pt")
+# WEIGHTS = Path(os.environ.get("WASTE_WEIGHTS") or BASE_DIR / "model.pt")
 CONF = float(os.environ.get("WASTE_CONF", 0.30))
 IMGSZ = int(os.environ.get("WASTE_IMGSZ", 1024))
 LOW_MAX_PCT = float(os.environ.get("WASTE_LOW_MAX_PCT", 10))
@@ -88,26 +92,58 @@ def load_model(weights: Optional[str] = None) -> YOLO:
     return YOLO(str(path))
 
 
-def assess(image, model: Optional[YOLO] = None, annotate: bool = True) -> dict:
+def assess(
+    image: str | Path | np.ndarray,
+    model: Optional[YOLO] = None,
+    annotate: bool = True,
+    conf: Optional[float] = None,
+) -> dict:
     """Run the model on an image (path or BGR array) and score the waste.
 
     Coverage is the share of the image covered by the union of all predicted
-    masks, regardless of class. Set annotate=False to skip drawing the
-    annotated image (faster).
+    masks, regardless of class. Detections are sorted by confidence. Set
+    annotate=False to skip drawing the annotated image (faster).
     """
+    if conf is not None and not 0.01 <= conf <= 0.99:
+        raise ValueError("conf must be between 0.01 and 0.99")
+
     model = model or load_model()
+    confidence_threshold = CONF if conf is None else conf
     with _predict_lock:
-        r = model.predict(image, imgsz=IMGSZ, conf=CONF, max_det=MAX_DET,
+        r = model.predict(image, imgsz=IMGSZ, conf=confidence_threshold, max_det=MAX_DET,
                           verbose=False, **inference_settings())[0]
 
     names = model.names                                  # {0: 'rigid_plastic', ...}
     h, w = r.orig_shape
     mask = np.zeros((h, w), np.uint8)
     counts = {n: 0 for n in names.values()}
+
+    raw_detections = []
+    if r.boxes is not None:
+        for class_id, confidence, bbox in zip(
+            r.boxes.cls.cpu().numpy(),
+            r.boxes.conf.cpu().numpy(),
+            r.boxes.xyxy.cpu().numpy(),
+        ):
+            class_name = names[int(class_id)]
+            raw_detections.append(
+                (
+                    float(confidence),
+                    {
+                        "class_name": class_name,
+                        "confidence": round(float(confidence), 3),
+                        "bbox": [int(coordinate) for coordinate in bbox],
+                    },
+                )
+            )
+    raw_detections.sort(key=lambda item: item[0], reverse=True)
+    detections = [item[1] for item in raw_detections]
+    for detection in detections:
+        counts[detection["class_name"]] += 1
+
     if r.masks is not None:
-        for poly, c in zip(r.masks.xy, r.boxes.cls.cpu().numpy()):
+        for poly, _ in zip(r.masks.xy, r.boxes.cls.cpu().numpy()):
             cv2.fillPoly(mask, [poly.astype(np.int32)], 1)
-            counts[names[int(c)]] += 1
 
     coverage = 100 * mask.mean()
     level = risk_level(coverage)
@@ -116,20 +152,55 @@ def assess(image, model: Optional[YOLO] = None, annotate: bool = True) -> dict:
         risk=level,
         action=ADVICE[level],
         counts=counts,
+        total_items=len(detections),
+        detections=detections,
         annotated=r.plot()[..., ::-1] if annotate else None,    # RGB array
     )
+
+
+def read_upload(file: UploadFile) -> np.ndarray:
+    """Read and decode an upload as a BGR image, enforcing the configured limit."""
+    limit = MAX_UPLOAD_MB * 1024 * 1024
+    data = file.file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(413, f"Image larger than {MAX_UPLOAD_MB} MB")
+
+    image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise HTTPException(400, "Could not decode the file as an image")
+    return image
+
+
+def image_to_base64_jpeg(rgb: np.ndarray, quality: int = 85) -> str:
+    """Encode an RGB image as a base64 JPEG string."""
+    bgr = np.ascontiguousarray(rgb[..., ::-1])
+    ok, buffer = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    if not ok:
+        raise RuntimeError("Could not encode annotated image as JPEG")
+    return base64.b64encode(buffer.tobytes()).decode("ascii")
 
 
 # --------------------------------------------------------------------------- #
 # Web service
 # --------------------------------------------------------------------------- #
+class Detection(BaseModel):
+    class_name: str
+    confidence: float
+    bbox: list[int]
+
+
 class Assessment(BaseModel):
     coverage: float
     risk: str
     action: str
     counts: dict[str, int]
+    total_items: int
+    detections: list[Detection]
     thresholds: dict[str, float]
     annotated_jpeg_base64: Optional[str] = None
+
+
+router = APIRouter()
 
 
 @asynccontextmanager
@@ -138,16 +209,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(
-    title="Street waste detection",
-    description="Detects street waste, measures how much of the image it covers "
-                "and returns a cleanup risk level.",
-    version="1.0.0",
-    lifespan=lifespan,
-)
-
-
-@app.get("/health")
+@router.get("/health")
 def health() -> dict:
     return {
         "status": "ok",
@@ -159,34 +221,38 @@ def health() -> dict:
     }
 
 
-@app.post("/predict", response_model=Assessment)
+@router.post("/predict", response_model=Assessment)
 def predict(
     file: UploadFile = File(..., description="Image file (jpg, png, ...)"),
     annotated: bool = Query(False, description="Also return the annotated image as base64 JPEG"),
+    conf: Optional[float] = Query(
+        None, ge=0.01, le=0.99, description="Override the model confidence threshold"
+    ),
 ) -> dict:
-    limit = MAX_UPLOAD_MB * 1024 * 1024
-    data = file.file.read(limit + 1)
-    if len(data) > limit:
-        raise HTTPException(413, f"Image larger than {MAX_UPLOAD_MB} MB")
-
-    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-    if img is None:
-        raise HTTPException(400, "Could not decode the file as an image")
-
-    res = assess(img, annotate=annotated)
+    image = read_upload(file)
+    res = assess(image, annotate=annotated, conf=conf)
     out = {
         "coverage": res["coverage"],
         "risk": res["risk"],
         "action": res["action"],
         "counts": res["counts"],
+        "total_items": res["total_items"],
+        "detections": res["detections"],
         "thresholds": {"low_max": LOW_MAX_PCT, "medium_max": MEDIUM_MAX_PCT},
     }
     if annotated:
-        bgr = np.ascontiguousarray(res["annotated"][..., ::-1])    # RGB -> BGR for OpenCV
-        ok, buf = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, 85])
-        if ok:
-            out["annotated_jpeg_base64"] = base64.b64encode(buf.tobytes()).decode("ascii")
+        out["annotated_jpeg_base64"] = image_to_base64_jpeg(res["annotated"])
     return out
+
+
+app = FastAPI(
+    title="Street waste detection",
+    description="Detects street waste, measures how much of the image it covers "
+                "and returns a cleanup risk level.",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+app.include_router(router)
 
 
 # --------------------------------------------------------------------------- #

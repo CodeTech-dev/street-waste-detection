@@ -1,14 +1,39 @@
+# environments and caches
 .venv/
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# version control and editor/dev-container files
 .git/
-__pycache__/
-*.pyc
-outputs/
+.github/
+.gitignore
+.vscode/
+.idea/
+.devcontainer/
+.DS_Store
+
+# secrets
+.env
+.env.*
+kaggle.json
+
+# data, training outputs and notebooks
 data/
+outputs/
 runs/
+eval/
 samples/
+docs/
 *.ipynb
 .ipynb_checkpoints/
+*.zip
+*.log
+
+# docs and build files not needed at runtime
 README.md
-docs/
 Dockerfile
 .dockerignore
