@@ -1,4 +1,4 @@
-"""Server-rendered street-waste dashboard.
+"""Server-rendered street-waste detection dashboard.
 
 Run from the repository root:
 
@@ -7,15 +7,13 @@ Run from the repository root:
     python -m dashboard.main
 
 Routes:
-    GET  /            upload form and assessment result
+    GET  /            upload form and detection results
     POST /analyze     multipart upload ("file", optional "conf") -> HTML result
     GET  /health      reused from predict.router
     POST /predict     reused from predict.router (JSON API)
     /docs             interactive API docs
     /static/*         static assets (style.css)
 
-The dashboard reuses predict.assess(), predict.read_upload() and
-predict.image_to_base64_jpeg(); no scoring or encoding logic is duplicated.
 Uploads are processed in memory only and are never stored.
 """
 from __future__ import annotations
@@ -34,13 +32,14 @@ from fastapi.templating import Jinja2Templates
 
 from predict import (
     CONF,
-    LOW_MAX_PCT,
-    MEDIUM_MAX_PCT,
+    RECYCLING_GROUPS,
+    RECYCLING_INFO,
     assess,
     image_to_base64_jpeg,
     lifespan,
     load_model,
     read_upload,
+    recycling_group,
     router,
 )
 
@@ -56,8 +55,8 @@ MAX_DISPLAY_PX = 1280
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 app = FastAPI(
-    title="Street waste dashboard",
-    description="Upload a photo, see the waste coverage, risk level and detections.",
+    title="Waste Detection",
+    description="Upload a photo to detect waste items, count classes, and show recycling groups.",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -104,8 +103,8 @@ def _page_context(
         "result": result,
         "error": error,
         "conf_default": CONF,
-        "thresholds": {"low_max": LOW_MAX_PCT, "medium_max": MEDIUM_MAX_PCT},
         "classes": list(load_model().names.values()),
+        "group_labels": RECYCLING_GROUPS,
     }
 
 
@@ -166,21 +165,45 @@ def analyze(
     data_uri = "data:image/jpeg;base64," + image_to_base64_jpeg(annotated)
 
     counts = result["counts"]
-    counts_present = [
-        {"name": name, "count": count}
-        for name, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-        if count > 0
-    ]
+    counts_present = []
+    for name, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
+        if count > 0:
+            group = recycling_group(name)
+            note = RECYCLING_INFO.get(name, {}).get("note", "")
+            counts_present.append({
+                "name": name,
+                "count": count,
+                "group": group,
+                "note": note,
+            })
+
+    group_data = {key: [] for key in RECYCLING_GROUPS}
+    for item in counts_present:
+        group_data[item["group"]].append({
+            "name": item["name"],
+            "count": item["count"],
+            "note": item["note"],
+        })
+
+    groups = []
+    for key, label in RECYCLING_GROUPS.items():
+        classes_in_group = sorted(
+            group_data[key],
+            key=lambda item: (-item["count"], item["name"]),
+        )
+        groups.append({
+            "key": key,
+            "label": label,
+            "count": sum(item["count"] for item in classes_in_group),
+            "classes": classes_in_group,
+        })
 
     view = {
         "filename": file.filename or "image",
-        "coverage": result["coverage"],
-        "risk": result["risk"],
-        "risk_class": result["risk"].lower(),
-        "action": result["action"],
         "total_items": result["total_items"],
-        "counts": counts,
+        "classes_found": len(counts_present),
         "counts_present": counts_present,
+        "groups": groups,
         "detections": result["detections"],
         "annotated_data_uri": data_uri,
         "conf_used": CONF if conf_value is None else conf_value,

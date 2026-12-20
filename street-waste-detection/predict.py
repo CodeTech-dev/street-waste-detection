@@ -1,4 +1,4 @@
-"""Street-waste assessment service: coverage, risk, class counts and detections.
+"""Street-waste detection service: class counts, detections and material groups.
 
 Serve:   uvicorn predict:app --host 0.0.0.0 --port 8000
          (or: python predict.py serve --port 8000)
@@ -7,6 +7,7 @@ One image from the command line:
 
 Endpoints:
     GET  /health                       model status and settings
+    GET  /materials                    recycling groups and class guidance
     POST /predict?annotated=false      multipart upload, field name "file"
                                        optional confidence override: conf=0.30
 Interactive docs are at /docs.
@@ -18,12 +19,10 @@ Settings (environment variables, all optional):
     WASTE_WEIGHTS         path to model weights    (default: model.pt next to this file)
     WASTE_CONF            confidence threshold     (default 0.30)
     WASTE_IMGSZ           inference image size     (default 1024)
-    WASTE_LOW_MAX_PCT     Low/Medium boundary, % of image covered   (default 10)
-    WASTE_MEDIUM_MAX_PCT  Medium/High boundary, % of image covered  (default 30)
     WASTE_MAX_DET         max detections per image (default 100)
     WASTE_MAX_UPLOAD_MB   upload size limit        (default 10)
-The thresholds are heuristic (set on TACO close-ups) and should be re-tuned
-on street-level images. Class names are read from the model file itself.
+Class names are read from the model file itself. Recycling groups are a generic
+guide based on material, not a ruling; local collection rules differ.
 """
 from __future__ import annotations
 
@@ -51,15 +50,40 @@ WEIGHTS = Path(os.environ.get("WASTE_WEIGHTS") or BASE_DIR / "models" / "model.p
 # WEIGHTS = Path(os.environ.get("WASTE_WEIGHTS") or BASE_DIR / "model.pt")
 CONF = float(os.environ.get("WASTE_CONF", 0.30))
 IMGSZ = int(os.environ.get("WASTE_IMGSZ", 1024))
-LOW_MAX_PCT = float(os.environ.get("WASTE_LOW_MAX_PCT", 10))
-MEDIUM_MAX_PCT = float(os.environ.get("WASTE_MEDIUM_MAX_PCT", 30))
 MAX_DET = int(os.environ.get("WASTE_MAX_DET", 100))
 MAX_UPLOAD_MB = int(os.environ.get("WASTE_MAX_UPLOAD_MB", 10))
 
-ADVICE = {
-    "Low": "Normal monitoring.",
-    "Medium": "Cleaning recommended.",
-    "High": "Immediate attention required.",
+RECYCLING_GROUPS = {
+    "recyclable": "Generally recyclable",
+    "hard_to_recycle": "Hard to recycle",
+    "unsure": "Not sure",
+}
+
+RECYCLING_INFO = {
+    "metal": {
+        "group": "recyclable",
+        "note": "Cans and scrap metal are widely accepted.",
+    },
+    "glass": {
+        "group": "recyclable",
+        "note": "Often accepted, but broken glass is a hazard. Handle with care.",
+    },
+    "paper_cardboard": {
+        "group": "recyclable",
+        "note": "Accepted when clean and dry. Soiled paper, tissues and lined cups usually are not.",
+    },
+    "rigid_plastic": {
+        "group": "recyclable",
+        "note": "Bottles and containers are often accepted. Caps, cups, straws and utensils often are not.",
+    },
+    "plastic_bags_films": {
+        "group": "hard_to_recycle",
+        "note": "Soft plastics such as bags, wrappers and sachets are rarely accepted in standard collection.",
+    },
+    "other": {
+        "group": "unsure",
+        "note": "Mixed or unidentified items. Check before recycling.",
+    },
 }
 
 _predict_lock = threading.Lock()
@@ -71,13 +95,9 @@ def inference_settings() -> dict:
     return {"device": "cpu", "half": False}
 
 
-def risk_level(coverage_pct: float) -> str:
-    """Low / Medium / High from the percent of the image covered by waste."""
-    if coverage_pct < LOW_MAX_PCT:
-        return "Low"
-    if coverage_pct < MEDIUM_MAX_PCT:
-        return "Medium"
-    return "High"
+def recycling_group(class_name: str) -> str:
+    info = RECYCLING_INFO.get(class_name)
+    return info["group"] if info is not None else "unsure"
 
 
 @lru_cache(maxsize=1)
@@ -89,7 +109,15 @@ def load_model(weights: Optional[str] = None) -> YOLO:
             "or set WASTE_WEIGHTS=/path/to/model.pt."
         )
     log.info("loading weights: %s", path)
-    return YOLO(str(path))
+    model = YOLO(str(path))
+    unmapped = sorted(
+        str(class_name)
+        for class_name in model.names.values()
+        if class_name not in RECYCLING_INFO
+    )
+    if unmapped:
+        log.warning("Unmapped model classes: %s", ", ".join(unmapped))
+    return model
 
 
 def assess(
@@ -98,11 +126,10 @@ def assess(
     annotate: bool = True,
     conf: Optional[float] = None,
 ) -> dict:
-    """Run the model on an image (path or BGR array) and score the waste.
+    """Run the model and return class counts and recycling groups.
 
-    Coverage is the share of the image covered by the union of all predicted
-    masks, regardless of class. Detections are sorted by confidence. Set
-    annotate=False to skip drawing the annotated image (faster).
+    Detections are sorted by confidence. Set annotate=False to skip drawing
+    the annotated image (faster).
     """
     if conf is not None and not 0.01 <= conf <= 0.99:
         raise ValueError("conf must be between 0.01 and 0.99")
@@ -114,9 +141,8 @@ def assess(
                           verbose=False, **inference_settings())[0]
 
     names = model.names                                  # {0: 'rigid_plastic', ...}
-    h, w = r.orig_shape
-    mask = np.zeros((h, w), np.uint8)
     counts = {n: 0 for n in names.values()}
+    recycling = {group: 0 for group in RECYCLING_GROUPS}
 
     raw_detections = []
     if r.boxes is not None:
@@ -133,6 +159,7 @@ def assess(
                         "class_name": class_name,
                         "confidence": round(float(confidence), 3),
                         "bbox": [int(coordinate) for coordinate in bbox],
+                        "group": recycling_group(class_name),
                     },
                 )
             )
@@ -140,20 +167,13 @@ def assess(
     detections = [item[1] for item in raw_detections]
     for detection in detections:
         counts[detection["class_name"]] += 1
+        recycling[detection["group"]] += 1
 
-    if r.masks is not None:
-        for poly, _ in zip(r.masks.xy, r.boxes.cls.cpu().numpy()):
-            cv2.fillPoly(mask, [poly.astype(np.int32)], 1)
-
-    coverage = 100 * mask.mean()
-    level = risk_level(coverage)
     return dict(
-        coverage=round(coverage, 1),
-        risk=level,
-        action=ADVICE[level],
         counts=counts,
         total_items=len(detections),
         detections=detections,
+        recycling=recycling,
         annotated=r.plot()[..., ::-1] if annotate else None,    # RGB array
     )
 
@@ -187,16 +207,14 @@ class Detection(BaseModel):
     class_name: str
     confidence: float
     bbox: list[int]
+    group: str
 
 
 class Assessment(BaseModel):
-    coverage: float
-    risk: str
-    action: str
     counts: dict[str, int]
     total_items: int
     detections: list[Detection]
-    thresholds: dict[str, float]
+    recycling: dict[str, int]
     annotated_jpeg_base64: Optional[str] = None
 
 
@@ -217,7 +235,15 @@ def health() -> dict:
         "imgsz": IMGSZ,
         "conf": CONF,
         "device": str(inference_settings()["device"]),
-        "thresholds_pct": {"low_max": LOW_MAX_PCT, "medium_max": MEDIUM_MAX_PCT},
+        "recycling_groups": list(RECYCLING_GROUPS),
+    }
+
+
+@router.get("/materials")
+def materials() -> dict:
+    return {
+        "groups": RECYCLING_GROUPS,
+        "classes": RECYCLING_INFO,
     }
 
 
@@ -232,13 +258,10 @@ def predict(
     image = read_upload(file)
     res = assess(image, annotate=annotated, conf=conf)
     out = {
-        "coverage": res["coverage"],
-        "risk": res["risk"],
-        "action": res["action"],
         "counts": res["counts"],
         "total_items": res["total_items"],
         "detections": res["detections"],
-        "thresholds": {"low_max": LOW_MAX_PCT, "medium_max": MEDIUM_MAX_PCT},
+        "recycling": res["recycling"],
     }
     if annotated:
         out["annotated_jpeg_base64"] = image_to_base64_jpeg(res["annotated"])
@@ -247,8 +270,8 @@ def predict(
 
 app = FastAPI(
     title="Street waste detection",
-    description="Detects street waste, measures how much of the image it covers "
-                "and returns a cleanup risk level.",
+    description="Detects street waste, counts items by class, and groups them "
+                "by generic recycling material. Local collection rules differ.",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -279,7 +302,10 @@ def _cli() -> None:
         uvicorn.run(app, host=ns.host, port=ns.port)
     else:
         res = assess(ns.path)
-        print(f"{res['coverage']}% | {res['risk']} | {res['action']} | {res['counts']}")
+        print(f"total items: {res['total_items']}")
+        nonzero_counts = {name: count for name, count in res["counts"].items() if count}
+        print(f"class counts: {nonzero_counts}")
+        print(f"recycling: {res['recycling']}")
         if ns.save:
             cv2.imwrite(ns.save, np.ascontiguousarray(res["annotated"][..., ::-1]))
             print("saved", ns.save)

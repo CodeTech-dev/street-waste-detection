@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="Upload a street photo to measure how much of it is covered by waste, count the detected items and get a cleanup recommendation.">
-  <title>Street Waste Detection</title>
+  <meta name="description" content="Upload a photo to detect waste items, count them by type, and see material recycling groups.">
+  <title>Waste Detection</title>
   <link rel="stylesheet" href="{{ url_for('static', path='style.css').path }}">
   <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%20100%20100'%3E%3Ctext%20y='.9em'%20font-size='90'%3E%E2%99%BB%EF%B8%8F%3C/text%3E%3C/svg%3E">
 </head>
@@ -19,6 +19,10 @@
     'other': 'Other'
   } %}
   {% macro friendly(name) %}{{ class_names.get(name, name | replace('_', ' ') | capitalize) }}{% endmacro %}
+  {% macro recycling_tag(group_key) %}
+    {% set marker = {'recyclable': '✓', 'hard_to_recycle': '!', 'unsure': '?'} %}
+    <span class="recycling-tag tag-{{ group_key }}">{{ marker.get(group_key, '?') }} {{ group_labels.get(group_key, 'Not sure') }}</span>
+  {% endmacro %}
   {% macro detections_table(detections) %}
   <div class="table-scroll">
     <table class="table">
@@ -28,7 +32,7 @@
           <th scope="col">#</th>
           <th scope="col">Class</th>
           <th scope="col">Confidence</th>
-          <th scope="col" class="col-box">Box</th>
+          <th scope="col">Material group</th>
         </tr>
       </thead>
       <tbody>
@@ -41,7 +45,7 @@
             <span class="value">{{ pct }}%</span>
             <span class="bar" aria-hidden="true"><span class="bar-fill" style="--bar: {{ pct }}%"></span></span>
           </td>
-          <td class="col-box muted">{{ detection.bbox | join(', ') }}</td>
+          <td>{{ recycling_tag(detection.group) }}</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -50,8 +54,8 @@
   {% endmacro %}
 
   <header class="site-header">
-    <h1>Street Waste Detection</h1>
-    <p class="tagline">Upload a street photo to measure how much of it is covered by waste, count the detected items and get a cleanup recommendation.</p>
+    <h1>Waste Detection</h1>
+    <p class="tagline">Upload a photo to detect waste items, count them by type and see which materials are generally recyclable.</p>
   </header>
 
   <main>
@@ -81,30 +85,24 @@
       {% endif %}
 
       {% if result %}
-      <div class="summary">
-        <div class="risk-block">
-          <span class="badge risk-{{ result.risk_class }}">{{ result.risk }} risk</span>
-          <p class="action">{{ result.action }}</p>
+      <dl class="stats">
+        <div class="stat">
+          <dt>Items detected</dt>
+          <dd>{{ result.total_items }}</dd>
         </div>
-        <dl class="stats">
-          <div class="stat">
-            <dt>Waste coverage</dt>
-            <dd>{{ result.coverage }}%<span class="stat-sub">of the image</span></dd>
-          </div>
-          <div class="stat">
-            <dt>Items detected</dt>
-            <dd>{{ result.total_items }}</dd>
-          </div>
-          <div class="stat">
-            <dt>Confidence threshold</dt>
-            <dd>{{ (result.conf_used * 100) | round(0) | int }}%</dd>
-          </div>
-        </dl>
-      </div>
+        <div class="stat">
+          <dt>Types of waste found</dt>
+          <dd>{{ result.classes_found }}</dd>
+        </div>
+        <div class="stat">
+          <dt>Confidence threshold</dt>
+          <dd>{{ (result.conf_used * 100) | round(0) | int }}%</dd>
+        </div>
+      </dl>
       <p class="muted meta">Analyzed in {{ result.seconds }} s</p>
 
       <figure class="figure">
-        <img src="{{ result.annotated_data_uri }}" alt="Uploaded street photo with detected waste highlighted">
+        <img src="{{ result.annotated_data_uri }}" alt="Uploaded photo with detected waste items outlined">
         <figcaption>{{ result.filename }}</figcaption>
       </figure>
 
@@ -112,32 +110,54 @@
       <div class="empty">
         <h2>Nothing found at this threshold</h2>
         <p>No waste items were detected at a confidence of {{ (result.conf_used * 100) | round(0) | int }}% or higher. Try lowering the confidence to catch more, but expect more false alarms.</p>
-        <p class="muted">A clear result does not guarantee the area is clean: the model misses some items.</p>
+        <p class="muted">A clear result does not mean the area is clean because the model misses some items.</p>
       </div>
-      {% else %}
+      {% endif %}
+
+      <section class="recycling-guide" aria-labelledby="recycling-title">
+        <h2 id="recycling-title">Recycling guide</h2>
+        <div class="group-summary">
+          {% for group in result.groups %}
+          <div class="group-summary-tile group-{{ group.key }}{% if group.count == 0 %} is-zero{% endif %}">
+            <span class="group-marker" aria-hidden="true">{{ {'recyclable': '✓', 'hard_to_recycle': '!', 'unsure': '?'}[group.key] }}</span>
+            <span class="group-label">{{ group.label }}</span>
+            <strong class="group-total">{{ group.count }}</strong>
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+
+      {% if result.total_items > 0 %}
       {% set max_count = result.counts_present[0].count if result.counts_present else 1 %}
       <div class="table-scroll">
-        <table class="table">
+        <table class="table found-table">
           <caption>What was found</caption>
           <thead>
             <tr>
-              <th scope="col">Class</th>
+              <th scope="col">Material</th>
               <th scope="col">Items</th>
+              <th scope="col">Recycling</th>
+              <th scope="col">What to know</th>
             </tr>
           </thead>
           <tbody>
-            {% for item in result.counts_present %}
+            {% for group in result.groups %}
+            {% for item in group.classes %}
             <tr>
               <th scope="row">{{ friendly(item.name) }}</th>
-              <td>
+              <td data-label="Items">
                 <span class="value">{{ item.count }}</span>
                 <span class="bar" aria-hidden="true"><span class="bar-fill" style="--bar: {{ (item.count / max_count * 100) | round(1) }}%"></span></span>
               </td>
+              <td data-label="Recycling">{{ recycling_tag(group.key) }}</td>
+              <td data-label="What to know">{% if item.note %}{{ item.note }}{% else %}<span class="muted">No material note available.</span>{% endif %}</td>
             </tr>
+            {% endfor %}
             {% endfor %}
           </tbody>
         </table>
       </div>
+      <p class="guide-disclaimer">This is a generic guide based on material; local collection rules differ, so check with your local service.</p>
 
       {% if result.detections | length > 15 %}
       <details class="detections">
@@ -149,20 +169,10 @@
       {% endif %}
       {% endif %}
 
-      <p class="footnote">Counts are detected items, so piles and overlapping objects are undercounted. Coverage only counts detected waste.</p>
+      <p class="footnote">Counts are detected items, so piles and overlapping objects are undercounted.</p>
       {% endif %}
     </section>
     {% endif %}
-
-    <section class="card explain" aria-labelledby="risk-title">
-      <h2 id="risk-title">How risk is decided</h2>
-      <ul class="thresholds">
-        <li><span class="risk-dot risk-low" aria-hidden="true"></span><strong>Low</strong> &mdash; below {{ thresholds.low_max }}% of the image covered by waste</li>
-        <li><span class="risk-dot risk-medium" aria-hidden="true"></span><strong>Medium</strong> &mdash; from {{ thresholds.low_max }}% to below {{ thresholds.medium_max }}%</li>
-        <li><span class="risk-dot risk-high" aria-hidden="true"></span><strong>High</strong> &mdash; at or above {{ thresholds.medium_max }}%</li>
-      </ul>
-      <p class="muted">These thresholds are heuristic and were set on close-up photos, so treat them as a guide.</p>
-    </section>
 
     <section class="card about" aria-labelledby="about-title">
       <h2 id="about-title">About this model</h2>
@@ -172,7 +182,6 @@
         <li>{{ friendly(name) }}</li>
         {% endfor %}
       </ul>
-      <p>It was trained on the public TACO litter dataset. It works best on clear, well-lit photos and is weaker on glass, transparent plastic, and food or organic waste. The &ldquo;other&rdquo; class mixes unrelated items, and it has not been validated on street-camera footage.</p>
     </section>
   </main>
 
