@@ -21,12 +21,15 @@
 .env.*
 kaggle.json
 
+# model weights not used at runtime
+models/model.pt
+
 # data, training outputs and notebooks
 data/
 outputs/
 runs/
 eval/
-samples/
+sample/
 docs/
 *.ipynb
 .ipynb_checkpoints/

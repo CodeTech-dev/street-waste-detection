@@ -1,19 +1,3 @@
-"""Train YOLO11s-seg on a prepared YOLO-format dataset, with checkpoint and resume.
-
-Safe to run repeatedly:
-  * no checkpoint         -> fresh run
-  * unfinished checkpoint -> resumes from last.pt
-  * finished run          -> does nothing and reports where best.pt is
-
-Usage:
-  python train.py --data path/to/data.yaml
-  python train.py --data /kaggle/working/data.yaml --project /kaggle/working/runs \
-                  --export models/best.pt --prune
-  python train.py --data data.yaml --epochs 2 --name smoke        # quick smoke test
-
-The dataset (data.yaml, images/, labels/) is produced by the data-preparation
-section of notebook.ipynb.
-"""
 from __future__ import annotations
 
 import argparse
@@ -35,17 +19,13 @@ log = logging.getLogger("train")
 FIXED_ARGS = dict(cos_lr=True, close_mosaic=10, save_period=10)
 
 
-# --------------------------------------------------------------------------- #
 # Helpers
-# --------------------------------------------------------------------------- #
 def quiet_ultralytics(on: bool) -> None:
-    """Silence (or restore) Ultralytics' own console output."""
     uu.VERBOSE = not on
     uu.LOGGER.setLevel(logging.ERROR if on else logging.INFO)
 
 
 def restore_last_checkpoint(last: Path, name: str, restore_dir: Path | None) -> None:
-    """If the output folder was wiped, copy last.pt back from a previous run's files."""
     if last.exists() or restore_dir is None:
         return
     found = sorted(restore_dir.glob(f"**/{name}/weights/last.pt"))
@@ -56,7 +36,6 @@ def restore_last_checkpoint(last: Path, name: str, restore_dir: Path | None) -> 
 
 
 def checkpoint_is_finished(path: Path) -> bool:
-    """A completed run has its optimizer state stripped; resuming it would fail."""
     try:
         ckpt = torch.load(path, map_location="cpu", weights_only=False)
         return ckpt.get("optimizer") is None or ckpt.get("epoch") == -1
@@ -65,7 +44,6 @@ def checkpoint_is_finished(path: Path) -> bool:
 
 
 def prune_snapshots(run_dir: Path) -> int:
-    """Delete the numbered epoch*.pt snapshots; best.pt and last.pt are kept."""
     removed = 0
     for p in (run_dir / "weights").glob("epoch*.pt"):
         p.unlink()
@@ -74,8 +52,6 @@ def prune_snapshots(run_dir: Path) -> int:
 
 
 class EpochProgress:
-    """One progress line per epoch with the mask metrics."""
-
     def __init__(self) -> None:
         self.bar: tqdm | None = None
 
@@ -104,9 +80,7 @@ class EpochProgress:
         model.add_callback("on_train_end", self.close)
 
 
-# --------------------------------------------------------------------------- #
 # Training
-# --------------------------------------------------------------------------- #
 def train(
     data: str | Path,
     project: str | Path = "runs",

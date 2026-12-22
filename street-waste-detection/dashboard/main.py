@@ -1,21 +1,5 @@
-"""Server-rendered street-waste detection dashboard.
+"""uvicorn dashboard.main:app --port 8000"""
 
-Run from the repository root:
-
-    uvicorn dashboard.main:app --port 8000
-    # or
-    python -m dashboard.main
-
-Routes:
-    GET  /            upload form and detection results
-    POST /analyze     multipart upload ("file", optional "conf") -> HTML result
-    GET  /health      reused from predict.router
-    POST /predict     reused from predict.router (JSON API)
-    /docs             interactive API docs
-    /static/*         static assets (style.css)
-
-Uploads are processed in memory only and are never stored.
-"""
 from __future__ import annotations
 
 import logging
@@ -65,11 +49,7 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 def _parse_conf(raw: Optional[str]) -> Optional[float]:
-    """Turn the optional form field into a confidence threshold.
-
-    Empty or missing means "use the default" (None). Raises ValueError when the
-    value is not a number or is outside the allowed 0.01-0.99 range.
-    """
+    
     if raw is None or not raw.strip():
         return None
     try:
@@ -82,7 +62,7 @@ def _parse_conf(raw: Optional[str]) -> Optional[float]:
 
 
 def _downscale_for_display(rgb: np.ndarray, max_side: int = MAX_DISPLAY_PX) -> np.ndarray:
-    """Shrink an RGB image so its longest side is at most max_side pixels."""
+
     height, width = rgb.shape[:2]
     longest = max(height, width)
     if longest <= max_side:
@@ -97,7 +77,7 @@ def _page_context(
     result: Optional[dict] = None,
     error: Optional[str] = None,
 ) -> dict:
-    """Build the template context shared by the form and the result page."""
+    
     return {
         "request": request,
         "result": result,

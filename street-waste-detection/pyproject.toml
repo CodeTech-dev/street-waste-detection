@@ -11,12 +11,20 @@ dependencies = [
     "fastapi>=0.168.3",
     "jinja2>=3.1.6",
     "numpy>=2.5.5",
+    "onnxruntime>=1.32.0",
     "opencv-python-headless>=5.1.0.95",
+    "psutil>=7.2.2",
     "python-multipart>=0.0.36",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[dependency-groups]
+train = [
+    "onnx>=1.24.0",
     "torch>=2.16.0",
     "torchvision>=0.29.2",
+    "tqdm>=4.67.0",
     "ultralytics>=8.4.246",
-    "uvicorn>=0.58.0",
 ]
 
 [project.scripts]
