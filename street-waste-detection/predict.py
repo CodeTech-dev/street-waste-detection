@@ -551,16 +551,27 @@ def assess(
     )
 
 
+def decode_image(data: bytes) -> np.ndarray:
+    limit = MAX_UPLOAD_MB * 1024 * 1024
+    if len(data) > limit:
+        raise ValueError(f"Image larger than {MAX_UPLOAD_MB} MB")
+    if not data:
+        raise ValueError("Could not decode the file as an image")
+    image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError("Could not decode the file as an image")
+    return image
+
+
 def read_upload(file: UploadFile) -> np.ndarray:
     limit = MAX_UPLOAD_MB * 1024 * 1024
     data = file.file.read(limit + 1)
     if len(data) > limit:
         raise HTTPException(413, f"Image larger than {MAX_UPLOAD_MB} MB")
-
-    image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-    if image is None:
-        raise HTTPException(400, "Could not decode the file as an image")
-    return image
+    try:
+        return decode_image(data)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 def image_to_base64_jpeg(rgb: np.ndarray, quality: int = 85) -> str:
