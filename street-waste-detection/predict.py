@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 import argparse
@@ -7,15 +8,13 @@ import json
 import logging
 import os
 import threading
-from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
 import cv2
 import numpy as np
 import onnxruntime as ort
-import psutil
-from fastapi import APIRouter, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
 log = logging.getLogger("uvicorn.error")
@@ -74,10 +73,6 @@ PALETTE = (
 )
 
 _predict_lock = threading.Lock()
-
-
-def rss_mb() -> float:
-    return psutil.Process(os.getpid()).memory_info().rss / 1024 / 1024
 
 
 def recycling_group(class_name: str) -> str:
@@ -529,11 +524,9 @@ def assess(
     model = model or load_model()
     confidence_threshold = CONF if conf is None else conf
     with _predict_lock:
-        log.info(f"[mem] before infer rss={rss_mb():.1f} MB")
         detections, annotated = _infer(
             image, model, confidence_threshold, MAX_DET, annotate
         )
-        log.info(f"[mem] after infer  rss={rss_mb():.1f} MB")
 
     names = model.names
     counts = {name: 0 for name in names.values()}
@@ -598,18 +591,15 @@ class Assessment(BaseModel):
     annotated_jpeg_base64: Optional[str] = None
 
 
-router = APIRouter()
+app = FastAPI(
+    title="Street waste detection",
+    description="Detects street waste, counts items by class, and groups them "
+                "by generic recycling material. Local collection rules differ.",
+    version="1.0.0",
+)
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    log.info(
-        f"[mem] startup rss={rss_mb():.1f} MB weights={WEIGHTS} imgsz={IMGSZ}"
-    )
-    yield
-
-
-@router.get("/health")
+@app.get("/health")
 def health() -> dict:
     return {
         "status": "ok",
@@ -621,7 +611,7 @@ def health() -> dict:
     }
 
 
-@router.get("/materials")
+@app.get("/materials")
 def materials() -> dict:
     return {
         "groups": RECYCLING_GROUPS,
@@ -629,7 +619,7 @@ def materials() -> dict:
     }
 
 
-@router.post("/predict", response_model=Assessment)
+@app.post("/predict", response_model=Assessment)
 def predict(
     file: UploadFile = File(..., description="Image file (jpg, png, ...)"),
     annotated: bool = Query(False, description="Also return the annotated image as base64 JPEG"),
@@ -648,16 +638,6 @@ def predict(
     if annotated:
         out["annotated_jpeg_base64"] = image_to_base64_jpeg(res["annotated"])
     return out
-
-
-app = FastAPI(
-    title="Street waste detection",
-    description="Detects street waste, counts items by class, and groups them "
-                "by generic recycling material. Local collection rules differ.",
-    version="1.0.0",
-    lifespan=lifespan,
-)
-app.include_router(router)
 
 
 # --------------------------------------------------------------------------- #

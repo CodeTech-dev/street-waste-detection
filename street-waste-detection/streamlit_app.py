@@ -6,7 +6,6 @@ import streamlit as st
 
 st.set_page_config(page_title="Street Waste Detection", page_icon="♻️")
 
-# Copy Streamlit secrets into the environment before predict reads them at import.
 for _key in ("WASTE_WEIGHTS", "WASTE_CONF"):
     try:
         _value = st.secrets[_key]
