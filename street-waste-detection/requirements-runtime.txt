@@ -86,9 +86,7 @@ pydantic-core==2.50.5
 pydeck==0.9.4
     # via streamlit
 python-dateutil==4.0.0
-    # via pandas
 python-dotenv==1.2.4
-    # via uvicorn
 python-multipart==0.0.36
     # via
     #   streamlit
