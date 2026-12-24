@@ -215,13 +215,13 @@ cd street-waste-detection
 Build the image:
 
 ```bash
-docker build -t street-waste .
+docker build -t waste-detection .
 ```
 
 Run the container:
 
 ```bash
-docker run --rm -p 8000:8000 street-waste
+docker run -it --rm -p 8000:8000 waste-detection
 ```
 
 To use the 1024 px model:
