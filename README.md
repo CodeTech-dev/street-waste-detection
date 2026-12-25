@@ -36,7 +36,6 @@ Annotations are in COCO JSON format, with a polygon mask and bounding box per ob
 
 
 ## 4. Project Structure
-
 ```
 street-waste-detection/
 │
@@ -53,7 +52,8 @@ street-waste-detection/
 ├── train.ipynb                # training and evaluation
 │
 ├── train.py                   # trains the model
-├── predict.py                 # ONNX inference, FastAPI service, CLI
+├── inference.py               # ONNX model loading and inference
+├── predict.py                 # FastAPI service and CLI
 ├── streamlit_app.py           # web app
 ├── model_info.json            # model metadata
 │
@@ -71,7 +71,6 @@ street-waste-detection/
 
 ## 5. Exploratory Data Analysis (EDA)
 EDA was done to understand the data and guide the class design.
-
 **Key steps**
 - Category and class distribution analysis
 - Instances per image and images per class
@@ -91,15 +90,12 @@ EDA was done to understand the data and guide the class design.
 The data was split by image into 70% train, 15% validation and 15% test (seed 42), after removing images that had only cigarette labels.
 
 ### Convolutional Neural Networks (YOLO11s-seg)
-Common setup:
-
+setup:
 - Pretrained `yolo11s-seg` weights
 - Image size 1024, batch size 8, one T4 GPU
 - Ultralytics default losses and augmentation, cosine learning rate
 
-One architecture was trained. The runs below are a pipeline check, the full training run and the deployment exports.
-
-### Run 2: Full training (up to 100 epochs)
+### Run 1: Full training (up to 100 epochs)
 
 **Settings:** 100 epochs, early-stopping patience 25, mosaic off for the last 10 epochs.
 - Best mask mAP50: 0.255 at epoch 85
@@ -120,7 +116,6 @@ Validation results per class (masks):
 
 Most errors are missed objects, not confusion between classes. In the confusion matrix, 62% of glass objects were missed.
 
-
 ### Coverage analysis (why the risk level was removed)
 With all masks merged into one "waste" area, the PyTorch model scored as follows on the test set at confidence 0.30:
 
@@ -131,7 +126,6 @@ With all masks merged into one "waste" area, the PyTorch model scored as follows
 | Area precision | 0.797 |
 | Coverage correlation (Spearman) | 0.734 |
 
-The average looked good, but only 3 of 8 heavily littered images were rated High. Missed and overlapping items make covered area a poor measure of how much waste there is, so the risk level was dropped.
 
 ### Model Comparison Summary
 
@@ -149,7 +143,6 @@ The average looked good, but only 3 of 8 heavily littered images were rated High
 
 ## 7. Training Execution
 A GPU is needed. First prepare the dataset with `prepare.ipynb`.
-
 **Option A: Notebook** (`train.ipynb`)
 
 **Option B: Script**
@@ -167,7 +160,7 @@ The export is written next to the weights; rename it to `model_640.onnx`. Repeat
 Training-only dependencies (PyTorch, Ultralytics, ONNX) are in the `train` group of `pyproject.toml`.
 
 ## 8. Inference Pipeline
-`predict.py` runs the ONNX model with ONNX Runtime. It powers the Streamlit app, a FastAPI REST API and a command line tool.
+`inference.py` runs the ONNX model with ONNX Runtime and provides the shared inference functions used by the Streamlit app and API. `predict.py` provides a FastAPI REST API and command line tool.
 
 **Endpoints**
 

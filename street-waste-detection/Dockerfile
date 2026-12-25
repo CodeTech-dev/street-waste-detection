@@ -11,7 +11,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project --no-cache
 
 COPY models/model_640.onnx ./models/
-COPY predict.py ./
+COPY predict.py inference.py ./
 
 # Run as a non-root user
 RUN useradd -m user

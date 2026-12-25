@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 
 try:
-    import predict
+    import inference
 except Exception as exc:
     st.error(f"Could not load the detection model: {exc}")
     st.stop()
@@ -62,10 +62,10 @@ def _render_result(result: dict, conf_threshold: float) -> None:
         for name, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
             if count <= 0:
                 continue
-            info = predict.RECYCLING_INFO.get(name, {})
-            group_key = info.get("group") or predict.recycling_group(name)
-            group_label = predict.RECYCLING_GROUPS.get(
-                group_key, predict.RECYCLING_GROUPS.get("unsure", "Not sure")
+            info = inference.RECYCLING_INFO.get(name, {})
+            group_key = info.get("group") or inference.recycling_group(name)
+            group_label = inference.RECYCLING_GROUPS.get(
+                group_key, inference.RECYCLING_GROUPS.get("unsure", "Not sure")
             )
             material_rows.append(
                 {
@@ -84,7 +84,7 @@ def _render_result(result: dict, conf_threshold: float) -> None:
             {
                 "Class": _friendly_name(detection["class_name"]),
                 "Confidence": round(float(detection["confidence"]) * 100),
-                "Group": predict.RECYCLING_GROUPS.get(
+                "Group": inference.RECYCLING_GROUPS.get(
                     detection["group"], detection["group"]
                 ),
             }
@@ -101,7 +101,7 @@ st.write(
 
 uploaded = st.file_uploader("Street photo", type=["jpg", "jpeg", "png", "webp"])
 
-default_conf = min(max(float(predict.CONF), 0.01), 0.99)
+default_conf = min(max(float(inference.CONF), 0.01), 0.99)
 confidence = st.slider(
     "Confidence threshold",
     min_value=0.01,
@@ -113,9 +113,9 @@ confidence = st.slider(
 
 if uploaded is not None:
     try:
-        image = predict.decode_image(uploaded.getvalue())
+        image = inference.decode_image(uploaded.getvalue())
         image = _shrink_for_inference(image)
-        result = predict.assess(image, conf=confidence)
+        result = inference.assess(image, conf=confidence)
     except ValueError as exc:
         st.error(f"Could not analyze the image: {exc}")
     except Exception:
